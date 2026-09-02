@@ -1,105 +1,147 @@
-# Introduction
-The aim of this repository is to create a simple and easy to use docker container with minimal setup to run your own Tailscale DERP server.  
+# Tailscale DERP Docker
 
-There is two parts to the container, the tailscale client itself and the DERP server. The tailscale client is used to connect the container to your tailnet as it's own device, this allows the --verify-clients argument to be set on the derp server, this is so only devices in your own tailnet can use the DERP server, allowing it to the open internet in my opinion is a bad idea. 
+A small container for running a private Tailscale DERP relay with client
+verification. It runs `tailscale`, `tailscaled`, and `derper`, built from the
+same stable Tailscale release with explicitly patched security dependencies.
 
-Placing this DERP server at a closer geolocation than the default DERP servers to all of your devices can and will be beneficial for connections speeds between your devices that can't make a direct connection or at least struggle too.  
+> [!IMPORTANT]
+> Running a custom DERP server is an advanced Tailscale deployment. Read the
+> [official DERP documentation](https://tailscale.com/docs/reference/derp-servers/)
+> and keep the image updated.
 
-This is scalable, just build and run the container on servers in different countries if need be.  
+## Images and update policy
 
-My recommendation for the tailscale auth key to key an non-ephemeral key and once the device is connected disable the key expiry otherwise you will need to go back every now and then to renew it.
+Images are published to:
 
-The container was built and tested on Ubuntu 22 5.19.0-28-generic. It's docker so it will most likely work on other distros as well.
+```text
+ghcr.io/ken5998/tailscale-derp-docker
+```
 
-# Maintenance Disclaimer
-This project is not actively maintained. A Github action will build the package with the latest versions availble but I don't have the time to work on or uplift this project.
+The GitHub Actions workflow runs on every change and every Monday. It:
 
-# Container
-The container is setup to pull the latest version of the DERPER application and the latest version of Tailscale each time you build the container.
+- resolves the current release from Tailscale's stable package channel;
+- builds and scans an `amd64` candidate with Trivy;
+- refuses to publish when fixable high or critical vulnerabilities are found;
+- publishes `linux/amd64` and `linux/arm64` images;
+- attaches SBOM and provenance attestations and signs the image with Cosign;
+- publishes `latest`, the Tailscale version (for example `1.102.3`), and a
+  commit-specific `sha-...` tag.
 
-To rebuild with the latest version simple run the following commands
+The Dockerfile defaults to Tailscale `1.102.3` for reproducible local builds.
+CI passes the current stable version explicitly. Security dependency overrides
+are pinned as Docker build arguments and must pass the vulnerability gate.
+
+## Requirements
+
+- A Linux host with Docker Engine and Docker Compose
+- `/dev/net/tun`
+- TCP ports 80 and 443, and UDP port 3478, open to the internet
+- A public DNS record for the DERP hostname pointing at the host
+- A Tailscale auth key for initial enrollment
+
+## Configure
+
 ```bash
-docker rmi tailscale-derp-docker:1.0
-docker build . -t tailscale-derp-docker:1.0
+cp .env.example .env
 ```
 
-# Github Container Registry
-If you don't want to build the container, you can simply using the pre-built container I have added to the github container registry.
+Edit `.env`:
 
-Using the docker-compose.yml file, simply change this line
-```
-image: tailscale-derp-docker:1.0
-```
-To the following,
-```
-image: ghcr.io/n0ptr/tailscale-derp-docker:latest
-```
-
-There is a github actions workflow setup to build and publish a new container every roughly every 10 days so the tailscale version will be matching whichever version is available here https://pkgs.alpinelinux.org/package/edge/community/x86/tailscale
-
-# Setup Details
-
-## Ports Required
-To allow full functionality of the DERP server, you will need to open/allow the following ports on your Firewall/Security Group
-
-```
-80:80/tcp
-443:443/tcp
-3478:3478/udp
-```
-
-Port 3478 is for STUN
-
-## Changing the .env file variables
-**IMPORTANT STEP**
-
-Change the variables below, most importantly the hostname and tailscale auth key variable.  
-Make sure the hostname is correct in your DNS zone or you will get an error when attempting to request a letsencrypt certificate
-
-```
+```dotenv
 TAILSCALE_DERP_HOSTNAME=derp.example.com
 TAILSCALE_DERP_VERIFY_CLIENTS=true
 TAILSCALE_DERP_CERTMODE=letsencrypt
-TAILSCALE_AUTH_KEY="ENTER YOUR TAILSCALE AUTH KEY HERE"
+TAILSCALE_AUTH_KEY=tskey-auth-REPLACE_ME
 ```
 
-## Building Docker Image
-```
-docker build . -t tailscale-derp-docker:1.0
+The `config` volume preserves the node identity. After the first successful
+enrollment, remove the value of `TAILSCALE_AUTH_KEY` from `.env`: an auth key is
+only needed to register a node, not to keep an already registered node online.
+Never commit `.env`; it is already ignored by Git.
+
+If a restart creates another machine in the Tailscale admin console, verify that
+`./config/tailscaled.state` exists on the VM and that the same repository
+directory is used for every `docker compose` invocation. Do not delete the
+`config` directory during updates.
+
+## Start or update a VM
+
+```bash
+docker compose pull
+docker compose up -d --remove-orphans
+docker compose logs -f tailscale-derp
 ```
 
-## Starting the image
-```
-docker compose up -d
+To deploy an immutable version instead of the moving `latest` tag, change the
+Compose image to a version produced by the workflow:
+
+```yaml
+image: ghcr.io/ken5998/tailscale-derp-docker:1.102.3
 ```
 
-## Checking containers logs
-All processes and scripts are set to direct logs to stdout run the below command to monitor the container logs
+Apply the same pull-and-recreate sequence to each VM. Update one VM first,
+confirm it is healthy with `tailscale netcheck`, then update the second one.
 
-```
-docker logs -f tailscale-derp
-```
+## Automatic weekly updates
 
-## Changing the Tailscale ACL
-Once your Tailscale DERP server is operational and you can see the new device in the devices section of the Tailscale admin console, You need to change your ACL to only allow the use of your DERP server and omit out the default Tailscale servers. This can be done by adding the following config at the bottom of your ACL file.
+The repository includes `scripts/update-container.sh`. It pulls the current
+image and asks Compose to reconcile the service; Compose leaves the container
+alone when the image has not changed.
 
-```
-	"derpMap": {
-		"OmitDefaultRegions": true,
-		"Regions": {
-			"900": {
-				"RegionID":   900,
-				"RegionCode": "myderpserver",
-				"Nodes": [
-					{
-						"Name":     "1",
-						"RegionID": 900,
-						"HostName": "derp.example.com",
-					},
-				],
-			},
-		},
-	},
+On each VM, install a weekly root cron entry from the repository directory:
+
+```bash
+sudo crontab -e
 ```
 
-More information can be found here [Tailscale DERP server docs](https://tailscale.com/kb/1118/custom-derp-servers/) on setting this config.  
+For a checkout stored in `/opt/Tailscale-DERP-Docker`, add:
+
+```cron
+17 6 * * 1 /opt/Tailscale-DERP-Docker/scripts/update-container.sh >> /var/log/tailscale-derp-update.log 2>&1
+```
+
+The GitHub workflow checks and publishes the current stable Tailscale release
+on Monday at 03:17 UTC. Change the path and time to match your deployment and
+timezone; 06:17 provides margin for both CET and CEST hosts.
+
+## Build locally
+
+```bash
+docker build --build-arg TAILSCALE_VERSION=1.102.3 \
+  -t tailscale-derp-docker:1.102.3 .
+```
+
+## Tailnet DERP map
+
+Add a region for each relay to the DERP map in your tailnet policy. Region IDs
+must be unique. A minimal single-node example is:
+
+```json
+"derpMap": {
+  "Regions": {
+    "900": {
+      "RegionID": 900,
+      "RegionCode": "my-derp",
+      "RegionName": "My DERP",
+      "Nodes": [
+        {
+          "Name": "1",
+          "RegionID": 900,
+          "HostName": "derp.example.com",
+          "DERPPort": 443,
+          "STUNPort": 3478
+        }
+      ]
+    }
+  }
+}
+```
+
+Avoid setting `OmitDefaultRegions` until both custom relays have been tested;
+keeping Tailscale's regions provides a fallback during maintenance or failure.
+
+Check the active map and latency from a client with:
+
+```bash
+tailscale netcheck
+```

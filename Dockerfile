@@ -1,30 +1,51 @@
-FROM alpine:latest AS builder
+# syntax=docker/dockerfile:1.7
 
-LABEL org.opencontainers.image.source https://github.com/n0ptr/Tailscale-DERP-Docker
+ARG TAILSCALE_VERSION=1.102.3
+ARG GO_VERSION=1.26
+ARG ALPINE_VERSION=3.22
+ARG GO_CRYPTO_VERSION=v0.55.0
+ARG GO_IMAGE_VERSION=v0.45.0
 
-#Install GO and Tailscale DERPER
-RUN apk add go --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community
-RUN go install tailscale.com/cmd/derper@main
+FROM golang:${GO_VERSION}-alpine AS binaries-builder
+ARG TAILSCALE_VERSION
+ARG GO_CRYPTO_VERSION
+ARG GO_IMAGE_VERSION
 
-FROM alpine:latest
+WORKDIR /build
 
-#Install Tailscale requirements
-RUN apk add curl iptables
+# Build all three binaries from the same stable Tailscale source release. The
+# replacements carry security fixes released after that Tailscale tag.
+RUN go mod init local/build && \
+    go mod edit -replace="golang.org/x/crypto=golang.org/x/crypto@${GO_CRYPTO_VERSION}" && \
+    go mod edit -replace="golang.org/x/image=golang.org/x/image@${GO_IMAGE_VERSION}" && \
+    go get \
+      "tailscale.com/cmd/tailscale@v${TAILSCALE_VERSION}" \
+      "tailscale.com/cmd/tailscaled@v${TAILSCALE_VERSION}" \
+      "tailscale.com/cmd/derper@v${TAILSCALE_VERSION}"
 
-#Install Tailscale and Tailscaled
-RUN apk add tailscale --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community
+RUN mkdir -p /out && \
+    for command in tailscale tailscaled derper; do \
+      CGO_ENABLED=0 go build -trimpath \
+        -ldflags="-X tailscale.com/version.longStamp=${TAILSCALE_VERSION} -X tailscale.com/version.shortStamp=${TAILSCALE_VERSION}" \
+        -o "/out/${command}" "tailscale.com/cmd/${command}"; \
+    done
 
-RUN mkdir -p /root/go/bin
-COPY --from=builder /root/go/bin/derper /root/go/bin/derper
+FROM alpine:${ALPINE_VERSION} AS runtime
+ARG TAILSCALE_VERSION
 
-#Copy init script
-COPY init.sh /init.sh
-RUN chmod +x /init.sh
+LABEL org.opencontainers.image.source="https://github.com/Ken5998/Tailscale-DERP-Docker" \
+      org.opencontainers.image.description="A self-hosted Tailscale DERP server" \
+      org.opencontainers.image.version="${TAILSCALE_VERSION}"
 
-#Derper Web Ports
-EXPOSE 80
-EXPOSE 443/tcp
-#STUN
-EXPOSE 3478/udp
+RUN apk upgrade --no-cache && \
+    apk add --no-cache ca-certificates iproute2 iptables ip6tables && \
+    rm /usr/sbin/iptables /usr/sbin/ip6tables && \
+    ln -s /usr/sbin/iptables-legacy /usr/sbin/iptables && \
+    ln -s /usr/sbin/ip6tables-legacy /usr/sbin/ip6tables
 
-ENTRYPOINT /init.sh
+COPY --from=binaries-builder /out/ /usr/local/bin/
+COPY --chmod=755 init.sh /usr/local/bin/derp-init
+
+EXPOSE 80/tcp 443/tcp 3478/udp
+
+ENTRYPOINT ["/usr/local/bin/derp-init"]

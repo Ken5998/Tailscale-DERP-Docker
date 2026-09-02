@@ -1,0 +1,7 @@
+.git
+.github
+.env
+certs
+config
+README.md
+docker-compose.yml
