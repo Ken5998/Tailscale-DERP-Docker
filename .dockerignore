@@ -1,7 +1,11 @@
 .git
 .github
-.env
+.env*
+.gitignore
 certs
 config
 README.md
 docker-compose.yml
+scripts
+*.log
+.DS_Store
