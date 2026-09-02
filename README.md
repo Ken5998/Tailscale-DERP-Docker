@@ -54,9 +54,20 @@ TAILSCALE_DERP_CERTMODE=letsencrypt
 TAILSCALE_AUTH_KEY=tskey-auth-REPLACE_ME
 ```
 
-The `config` volume preserves the node identity. After the first successful
-enrollment, remove the value of `TAILSCALE_AUTH_KEY` from `.env`: an auth key is
-only needed to register a node, not to keep an already registered node online.
+`TAILSCALE_AUTH_KEY` is required **only for the first start**, when the container
+registers itself as a machine in your tailnet. Once the machine appears in the
+Tailscale admin console and `./config/tailscaled.state` has been created, remove
+the key from `.env` or leave it empty:
+
+```dotenv
+TAILSCALE_AUTH_KEY=
+```
+
+Future container restarts and image updates reuse the identity stored in the
+`config` volume and do not need another auth key. Expiration of the original
+auth key does not deauthorize a machine that has already enrolled; device key
+expiry is managed separately in the Tailscale admin console.
+
 Never commit `.env`; it is already ignored by Git.
 
 If a restart creates another machine in the Tailscale admin console, verify that
