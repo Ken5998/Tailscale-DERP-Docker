@@ -24,12 +24,14 @@ The GitHub Actions workflow runs on every change and every Monday. It:
 - refuses to publish when fixable high or critical vulnerabilities are found;
 - publishes `linux/amd64` and `linux/arm64` images;
 - attaches SBOM and provenance attestations and signs the image with Cosign;
-- publishes `latest`, the Tailscale version (for example `1.102.3`), and a
+- publishes `latest`, the Tailscale version (for example `1.104.1`), and a
   commit-specific `sha-...` tag.
 
-The Dockerfile defaults to Tailscale `1.102.3` for reproducible local builds.
-CI passes the current stable version explicitly. Security dependency overrides
-are pinned as Docker build arguments and must pass the vulnerability gate.
+The Dockerfile defaults to Tailscale `1.104.1` for local builds.
+CI passes the current stable version explicitly. The Go builder automatically
+downloads a newer toolchain if required by that release. Security dependency
+build arguments set minimum versions without downgrading newer upstream
+dependencies. Every image must pass the vulnerability gate.
 
 ## Requirements
 
@@ -87,7 +89,7 @@ To deploy an immutable version instead of the moving `latest` tag, change the
 Compose image to a version produced by the workflow:
 
 ```yaml
-image: ghcr.io/ken5998/tailscale-derp-docker:1.102.3
+image: ghcr.io/ken5998/tailscale-derp-docker:1.104.1
 ```
 
 Apply the same pull-and-recreate sequence to each VM. Update one VM first,
@@ -118,8 +120,8 @@ timezone; 06:17 provides margin for both CET and CEST hosts.
 ## Build locally
 
 ```bash
-docker build --build-arg TAILSCALE_VERSION=1.102.3 \
-  -t tailscale-derp-docker:1.102.3 .
+docker build --build-arg TAILSCALE_VERSION=1.104.1 \
+  -t tailscale-derp-docker:1.104.1 .
 ```
 
 ## Tailnet DERP map
