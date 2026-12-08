@@ -64,6 +64,33 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Smoke-test derper with the entrypoint's flags
+        env:
+          IMAGE: local/tailscale-derp:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Keep these flags in sync with init.sh. A newer derper that rejects
+          # one of them must fail here, before the image reaches `latest`.
+          # Port 8443 makes derper serve plain HTTP, so no certificate is needed.
+          name="derper-smoke-${GITHUB_RUN_ID}"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" --entrypoint derper "$IMAGE" \
+            --hostname=derp.example.com \
+            --certmode=letsencrypt \
+            --certdir=/tmp/derper-certs \
+            --stun \
+            --verify-clients=true \
+            -a :8443 \
+            --http-port=-1
+          sleep 5
+          if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != "true" ] ||
+            ! docker exec "$name" wget -q -O /dev/null http://127.0.0.1:8443/derp/probe; then
+            docker logs "$name" >&2 || true
+            echo "derper did not stay up with the entrypoint's flags" >&2
+            exit 1
+          fi
+          docker logs "$name"
+
       - name: Scan image for fixable high and critical vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
         with:
