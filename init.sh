@@ -55,9 +55,12 @@ else
   exit 1
 fi
 
+# Do not pass --bootstrap-dns-names: since Tailscale 1.106 derper refuses to
+# start unless every entry is one of Tailscale's own hostnames, and clients
+# never ask a custom relay for its own name. Keep these flags in sync with the
+# smoke test in .github/workflows/docker-publish.yml.
 derper \
   --hostname="$TAILSCALE_DERP_HOSTNAME" \
-  --bootstrap-dns-names="$TAILSCALE_DERP_HOSTNAME" \
   --certmode="$TAILSCALE_DERP_CERTMODE" \
   --certdir="$cert_dir" \
   --stun \
